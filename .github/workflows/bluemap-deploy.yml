@@ -32,17 +32,15 @@ jobs:
           echo "Using $ZIP"
           mkdir world_extract
           unzip -q "$ZIP" -d world_extract
-          # Detect dimensions from region folders:
-          #   <world>/region        -> overworld
-          #   <world>/DIM-1/region  -> nether
-          #   <world>/DIM1/region   -> end
-          # Works for vanilla layout and for Paper-style world / world_nether / world_the_end.
+          # Every folder that contains a "region" folder is one dimension.
+          # Label it by the folder name (new layout: dimensions/minecraft/<name>,
+          # old layouts: DIM-1 / DIM1 / world_nether / world_the_end).
           find world_extract -type d -name region | while read -r R; do
             P=$(dirname "$R")
             case "$(basename "$P")" in
-              DIM-1) echo "nether|$(dirname "$P")" ;;
-              DIM1)  echo "end|$(dirname "$P")" ;;
-              *)     echo "overworld|$P" ;;
+              the_nether|DIM-1) echo "nether|$P" ;;
+              the_end|DIM1)     echo "end|$P" ;;
+              *)                echo "overworld|$P" ;;
             esac
           done | sort -u > dims.txt
           echo "Detected dimensions:"
@@ -64,18 +62,26 @@ jobs:
           sed -i 's/accept-download: false/accept-download: true/' config/core.conf
           # Store tiles uncompressed so static hosts like Netlify can serve them
           sed -i -E 's/^compression:.*/compression: none/' config/storages/file.conf
-          # One map per detected dimension
-          mkdir -p config/maps
-          rm -f config/maps/*.conf
+          # Keep BlueMap's default map configs as templates (they hold the nether/end look settings)
+          mkdir -p tpl config/maps
+          cp config/maps/* tpl/ 2>/dev/null || true
+          rm -f config/maps/*
           while IFS='|' read -r DIM WORLD; do
-            case "$DIM" in
-              overworld) ID="minecraft:overworld"; NAME="Overworld" ;;
-              nether)    ID="minecraft:the_nether"; NAME="Nether" ;;
-              end)       ID="minecraft:the_end";    NAME="End" ;;
-            esac
-            [ -f "$WORLD/level.dat" ] || echo "Warning: no level.dat in $WORLD"
-            printf 'world: "%s"\ndimension: "%s"\nname: "%s"\n' "$WORLD" "$ID" "$NAME" > "config/maps/$DIM.conf"
+            DEST="config/maps/$DIM.conf"
+            if [ -f "tpl/$DIM.conf" ]; then
+              cp "tpl/$DIM.conf" "$DEST"
+            elif [ -f "tpl/$DIM.conf.sample" ]; then
+              cp "tpl/$DIM.conf.sample" "$DEST"
+            else
+              printf 'name: "%s"\n' "$DIM" > "$DEST"
+            fi
+            # Point the map at the folder that holds the region files.
+            # "dimension" stays overworld so BlueMap reads <folder>/region directly.
+            sed -i -E '/^(world|dimension):/d' "$DEST"
+            printf 'world: "%s"\ndimension: "minecraft:overworld"\n' "$WORLD" >> "$DEST"
           done < dims.txt
+          echo "Map configs:"
+          ls config/maps
 
       - name: Render map
         run: java -Xmx5G -jar bluemap-cli.jar -r
@@ -85,7 +91,7 @@ jobs:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
         run: npx --yes netlify-cli deploy --dir=web --prod
-        
+
   keepalive:
     runs-on: ubuntu-latest
     permissions:
