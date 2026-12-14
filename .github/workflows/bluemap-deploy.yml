@@ -30,7 +30,7 @@ jobs:
           WORLD_FOLDER_URL: ${{ secrets.WORLD_FOLDER_URL }}
         run: |
           pip install --quiet gdown
-          gdown --folder "$WORLD_FOLDER_URL" -O drive_download
+          gdown --quiet --folder "$WORLD_FOLDER_URL" -O drive_download
           # Newest zip = last by name (works if names contain dates)
           ZIP=$(ls drive_download/*.zip | sort | tail -n 1)
           [ -n "$ZIP" ] || { echo "No .zip found in the Drive folder"; exit 1; }
