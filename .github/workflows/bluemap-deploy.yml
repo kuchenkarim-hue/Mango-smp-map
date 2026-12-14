@@ -20,6 +20,12 @@ jobs:
         with:
           path: repo
 
+      # Fail fast: stop now if the addon files are missing, before the long render
+      - name: Check planner files exist
+        run: |
+          test -f repo/bluemap-addon/bluemap-overlay.js
+          test -f repo/bluemap-addon/app-config.js
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -30,7 +36,7 @@ jobs:
           WORLD_FOLDER_URL: ${{ secrets.WORLD_FOLDER_URL }}
         run: |
           pip install --quiet gdown
-          gdown --quiet --folder "$WORLD_FOLDER_URL" -O drive_download
+          gdown --folder "$WORLD_FOLDER_URL" -O drive_download
           # Newest zip = last by name (works if names contain dates)
           ZIP=$(ls drive_download/*.zip | sort | tail -n 1)
           [ -n "$ZIP" ] || { echo "No .zip found in the Drive folder"; exit 1; }
@@ -93,9 +99,9 @@ jobs:
 
       - name: Add Mango planner layer
         run: |
-          cp repo/bluemap-addon/* web/
-          jq '.scripts = ((.scripts // []) + ["bluemap-overlay.js"] | unique)' web/settings.json > settings.tmp
-          mv settings.tmp web/settings.json
+          cp -r repo/bluemap-addon/. web/
+          sed -i 's#</head>#<script type="module" src="./bluemap-overlay.js"></script></head>#' web/index.html
+          grep -q bluemap-overlay web/index.html
 
       - name: Deploy to Netlify
         env:
