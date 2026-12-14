@@ -1,0 +1,88 @@
+name: Render BlueMap and deploy to Netlify
+
+on:
+  schedule:
+    # Every 2 days at 04:00 UTC. Use "0 4 * * *" for daily (see note about Netlify credits).
+    - cron: "0 4 */2 * *"
+  workflow_dispatch: # lets you run it manually from the Actions tab
+
+concurrency:
+  group: bluemap
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download world from Google Drive folder
+        env:
+          WORLD_FOLDER_URL: ${{ secrets.WORLD_FOLDER_URL }}
+        run: |
+          pip install --quiet gdown
+          gdown --folder "$WORLD_FOLDER_URL" -O drive_download
+          # Newest zip = last by name (works if names contain dates)
+          ZIP=$(ls drive_download/*.zip | sort | tail -n 1)
+          [ -n "$ZIP" ] || { echo "No .zip found in the Drive folder"; exit 1; }
+          echo "Using $ZIP"
+          mkdir world_extract
+          unzip -q "$ZIP" -d world_extract
+          # Detect dimensions from region folders:
+          #   <world>/region        -> overworld
+          #   <world>/DIM-1/region  -> nether
+          #   <world>/DIM1/region   -> end
+          # Works for vanilla layout and for Paper-style world / world_nether / world_the_end.
+          find world_extract -type d -name region | while read -r R; do
+            P=$(dirname "$R")
+            case "$(basename "$P")" in
+              DIM-1) echo "nether|$(dirname "$P")" ;;
+              DIM1)  echo "end|$(dirname "$P")" ;;
+              *)     echo "overworld|$P" ;;
+            esac
+          done | sort -u > dims.txt
+          echo "Detected dimensions:"
+          cat dims.txt
+          [ -s dims.txt ] || { echo "No region folders found in the zip"; exit 1; }
+
+      - name: Get latest BlueMap CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo BlueMap-Minecraft/BlueMap \
+            --pattern "*cli.jar" --output bluemap-cli.jar
+
+      - name: Configure BlueMap
+        run: |
+          # First run generates default config files, then exits
+          java -jar bluemap-cli.jar || true
+          # Accept Mojang's resource download
+          sed -i 's/accept-download: false/accept-download: true/' config/core.conf
+          # Store tiles uncompressed so static hosts like Netlify can serve them
+          sed -i -E 's/^compression:.*/compression: none/' config/storages/file.conf
+          # One map per detected dimension
+          mkdir -p config/maps
+          rm -f config/maps/*.conf
+          while IFS='|' read -r DIM WORLD; do
+            case "$DIM" in
+              overworld) ID="minecraft:overworld"; NAME="Overworld" ;;
+              nether)    ID="minecraft:the_nether"; NAME="Nether" ;;
+              end)       ID="minecraft:the_end";    NAME="End" ;;
+            esac
+            [ -f "$WORLD/level.dat" ] || echo "Warning: no level.dat in $WORLD"
+            printf 'world: "%s"\ndimension: "%s"\nname: "%s"\n' "$WORLD" "$ID" "$NAME" > "config/maps/$DIM.conf"
+          done < dims.txt
+
+      - name: Render map
+        run: java -Xmx5G -jar bluemap-cli.jar -r
+
+      - name: Deploy to Netlify
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: npx --yes netlify-cli deploy --dir=web --prod
+        
