@@ -15,6 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
+      # Fetches your repo into ./repo so the planner files are available
+      - uses: actions/checkout@v5
+        with:
+          path: repo
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -86,11 +91,17 @@ jobs:
       - name: Render map
         run: java -Xmx5G -jar bluemap-cli.jar -r
 
+      - name: Add Mango planner layer
+        run: |
+          cp repo/bluemap-addon/* web/
+          jq '.scripts = ((.scripts // []) + ["bluemap-overlay.js"] | unique)' web/settings.json > settings.tmp
+          mv settings.tmp web/settings.json
+
       - name: Deploy to Netlify
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-        run: npx --yes netlify-cli deploy --dir=web --prod
+        run: npx --yes netlify-cli deploy --dir=web --prod --no-build --timeout 3600
 
   keepalive:
     runs-on: ubuntu-latest
@@ -108,4 +119,3 @@ jobs:
             git commit --allow-empty -m "Keepalive: keep scheduled workflow active"
             git push
           fi
-          
