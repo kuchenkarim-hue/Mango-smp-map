@@ -25,6 +25,7 @@ jobs:
         run: |
           test -f repo/bluemap-addon/bluemap-overlay.js
           test -f repo/bluemap-addon/app-config.js
+          test -f repo/bluemap-addon/bluemap-picker.js
 
       - uses: actions/setup-java@v5
         with:
@@ -100,8 +101,9 @@ jobs:
       - name: Add Mango planner layer
         run: |
           cp -r repo/bluemap-addon/. web/
-          sed -i 's#</head>#<script type="module" src="./bluemap-overlay.js"></script></head>#' web/index.html
+          sed -i 's#</head>#<script type="module" src="./bluemap-overlay.js"></script><script type="module" src="./bluemap-picker.js"></script></head>#' web/index.html
           grep -q bluemap-overlay web/index.html
+          grep -q bluemap-picker web/index.html
 
       - name: Deploy to Netlify
         env:
